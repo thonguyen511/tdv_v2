@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+*$py.class
+staging/
+.env
+.env.*
+*.parquet
+*.parquet.enc
+*.enc
+*.log
+.DS_Store

@@ -1,0 +1,110 @@
+name: TDV v2 Autonomous Fleet Orchestrator
+
+on:
+  # 1. Event-driven callback webhook from Kaggle nodes & Final Standby Hop (ZERO GitHub cron!)
+  repository_dispatch:
+    types: [node_callback]
+
+  # 2. Manual control from GitHub Actions UI
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "Action (status, start_initial, trigger_weekly, reconcile, push_standby)"
+        required: true
+        default: "status"
+        type: choice
+        options:
+          - status
+          - start_initial
+          - trigger_weekly
+          - reconcile
+          - push_standby
+      node_id:
+        description: "Optional specific worker node ID (0..19) to force-push"
+        required: false
+        default: ""
+        type: string
+      exchanges_filter:
+        description: "Optional comma-separated exchange subset (leave blank for all 353 exchanges)"
+        required: false
+        default: ""
+        type: string
+
+concurrency:
+  group: tdv-v2-fleet-orchestrator
+  cancel-in-progress: false
+
+jobs:
+  orchestrate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      KAGGLE_TOKEN_0: ${{ secrets.KAGGLE_TOKEN_0 }}
+      KAGGLE_TOKEN_1: ${{ secrets.KAGGLE_TOKEN_1 }}
+      KAGGLE_TOKEN_2: ${{ secrets.KAGGLE_TOKEN_2 }}
+      KAGGLE_TOKEN_3: ${{ secrets.KAGGLE_TOKEN_3 }}
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      HF_BUCKET_ID: "thonguyen511/tdv_v2"
+      DATA_PASSWORD: ${{ secrets.DATA_PASSWORD }}
+      GH_PAT: ${{ secrets.GH_PAT }}
+      GITHUB_REPO: ${{ github.repository }}
+      TV_LOGIN_PASSWORD: ${{ secrets.TV_LOGIN_PASSWORD }}
+      TV_EMAILS_JSON: ${{ secrets.TV_EMAILS_JSON }}
+      TV_SESSIONS_JSON: ${{ secrets.TV_SESSIONS_JSON }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install "kaggle>=2.0.0" six "huggingface_hub>=1.5.0" "hf-xet>=1.5.2" cryptography pandas pyarrow requests websocket-client aiohttp
+
+      - name: Handle Kaggle Callback (repository_dispatch)
+        if: github.event_name == 'repository_dispatch'
+        env:
+          CB_NODE_ID: ${{ github.event.client_payload.node_id }}
+          CB_STATUS: ${{ github.event.client_payload.status }}
+          CB_SESSION_ID: ${{ github.event.client_payload.session_id }}
+          CB_ACCOUNT_IDX: ${{ github.event.client_payload.account_idx }}
+        run: |
+          echo "Callback from Node ${CB_NODE_ID}: status=${CB_STATUS} (acc=${CB_ACCOUNT_IDX}, sid=${CB_SESSION_ID})"
+          ARGS=(--callback-node "${CB_NODE_ID}" --callback-status "${CB_STATUS}")
+          if [ -n "${CB_SESSION_ID}" ]; then
+            ARGS+=(--callback-session-id "${CB_SESSION_ID}")
+          fi
+          if [ -n "${CB_ACCOUNT_IDX}" ]; then
+            ARGS+=(--callback-account-idx "${CB_ACCOUNT_IDX}")
+          fi
+          python fleet_manager.py "${ARGS[@]}"
+
+      - name: Handle Manual Workflow Dispatch
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          ACTION: ${{ github.event.inputs.action }}
+          TARGET_NODE: ${{ github.event.inputs.node_id }}
+          EX_FILTER: ${{ github.event.inputs.exchanges_filter }}
+        run: |
+          if [ -n "${TARGET_NODE}" ]; then
+            python fleet_manager.py --push-node "${TARGET_NODE}"
+          elif [ "${ACTION}" = "status" ]; then
+            python fleet_manager.py --status
+          elif [ "${ACTION}" = "start_initial" ]; then
+            ARGS=(--start-initial)
+            if [ -n "${EX_FILTER}" ]; then
+              ARGS+=(--exchanges-filter "${EX_FILTER}")
+            fi
+            python fleet_manager.py "${ARGS[@]}"
+          elif [ "${ACTION}" = "trigger_weekly" ]; then
+            python fleet_manager.py --callback-node 99 --callback-status TRIGGER_WEEKLY --force-weekly
+          elif [ "${ACTION}" = "push_standby" ]; then
+            python fleet_manager.py --push-standby
+          else
+            python fleet_manager.py --reconcile
+          fi
