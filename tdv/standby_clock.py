@@ -42,6 +42,8 @@ from tdv.callback import send_github_callback
 from tdv.config import (
     BUCKET_STATE_PATH,
     STANDBY_CALLBACK_NODE_ID,
+    STANDBY_KERNEL_SLUG,
+    STANDBY_KERNEL_TITLE,
     STANDBY_SLEEP_BUDGET_SECONDS,
     TOTAL_KAGGLE_ACCOUNTS,
     compute_next_monday_utc,
@@ -100,7 +102,7 @@ def cleanup_retired_sibling_standbys(
     tokens: list[str],
     usernames: dict[int, str],
 ) -> None:
-    """Delete finished/crashed `tdv-standby` kernels on the other 3 Kaggle accounts."""
+    """Delete finished/crashed `tdv-v2-standby` kernels on the other 3 Kaggle accounts."""
     for acc in range(TOTAL_KAGGLE_ACCOUNTS):
         if acc == my_account_idx:
             continue
@@ -108,9 +110,9 @@ def cleanup_retired_sibling_standbys(
         uname = usernames.get(acc, "")
         if not tok or not uname:
             continue
-        st = get_kernel_state(uname, "tdv-standby", tok)
+        st = get_kernel_state(uname, STANDBY_KERNEL_SLUG, tok)
         if st in ("complete", "error", "cancelacknowledged"):
-            delete_kernel_if_exists(uname, "tdv-standby", tok, wait_if_running=False)
+            delete_kernel_if_exists(uname, STANDBY_KERNEL_SLUG, tok, wait_if_running=False)
 
 
 def relay_to_next_kaggle_standby(
@@ -121,12 +123,12 @@ def relay_to_next_kaggle_standby(
     usernames: dict[int, str],
 ) -> bool:
     """
-    Directly activate the next `tdv-standby` (`my_generation + 1`) on Kaggle
+    Directly activate the next `tdv-v2-standby` (`my_generation + 1`) on Kaggle
     round-robin `(my_account_idx + 1) % 4` with `'queued'`-safe boot verification.
     """
     next_gen = int(my_generation) + 1
-    slug = "tdv-standby"
-    title = "TDV v2 Standby"
+    slug = STANDBY_KERNEL_SLUG
+    title = STANDBY_KERNEL_TITLE
 
     # Re-read latest state first: if weekly already started, abort relay!
     latest_state = bucket.read_json(BUCKET_STATE_PATH, default={})
@@ -394,3 +396,4 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+

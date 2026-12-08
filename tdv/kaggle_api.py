@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import tempfile
 import time
@@ -317,6 +318,11 @@ def push_kaggle_kernel(
     max_attempts: int = 3,
 ) -> bool:
     """Push a private CPU+Internet Python script kernel to Kaggle."""
+    expected_slug = re.sub(r"[^a-z0-9]+", "-", title.strip().lower()).strip("-")
+    if expected_slug != slug:
+        raise ValueError(
+            f"Kaggle title/slug mismatch: title={title!r} slugifies to {expected_slug!r} != slug={slug!r}"
+        )
     with tempfile.TemporaryDirectory(prefix=f"kgl2_{slug}_") as tmp_dir:
         tmp_path = Path(tmp_dir)
         code_file = f"{slug}.py"
@@ -449,3 +455,4 @@ finally:
 
 sys.exit(exit_code)
 '''
+

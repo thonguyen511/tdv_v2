@@ -28,16 +28,22 @@ from tdv.config import (
     BUCKET_STATE_PATH,
     DEFAULT_GITHUB_REPO,
     DEFAULT_HF_BUCKET_ID,
+    DISCOVERY_KERNEL_SLUG,
+    DISCOVERY_KERNEL_TITLE,
     DISCOVERY_NOTEBOOK_ID,
     ERROR_COOLDOWN_SECONDS,
     MAX_CONSECUTIVE_NODE_FAILURES,
     NODES_PER_KAGGLE_ACCOUNT,
     RATE_LIMIT_COOLDOWN_SECONDS,
     STANDBY_CALLBACK_NODE_ID,
+    STANDBY_KERNEL_SLUG,
+    STANDBY_KERNEL_TITLE,
     TOTAL_KAGGLE_ACCOUNTS,
     TOTAL_NOTEBOOKS,
     compute_next_monday_utc,
     compute_weekly_run_tag,
+    get_worker_kernel_slug,
+    get_worker_kernel_title,
     resolve_year_from_run_tag,
 )
 from tdv.crypto import derive_key
@@ -136,7 +142,7 @@ def delete_all_worker_kernels(tokens: list[str], usernames: dict[int, str], wait
         tok = tokens[acc_idx] if acc_idx < len(tokens) else ""
         uname = usernames.get(acc_idx, "")
         if tok and uname:
-            delete_kernel_if_exists(uname, f"tdv-node-{node_id}", tok, wait_if_running=wait_if_running)
+            delete_kernel_if_exists(uname, get_worker_kernel_slug(node_id), tok, wait_if_running=wait_if_running)
 
 
 def delete_all_discovery_kernels(tokens: list[str], usernames: dict[int, str]) -> None:
@@ -144,7 +150,7 @@ def delete_all_discovery_kernels(tokens: list[str], usernames: dict[int, str]) -
         tok = tokens[acc_idx] if acc_idx < len(tokens) else ""
         uname = usernames.get(acc_idx, "")
         if tok and uname:
-            delete_kernel_if_exists(uname, "tdv-discovery", tok, wait_if_running=False)
+            delete_kernel_if_exists(uname, DISCOVERY_KERNEL_SLUG, tok, wait_if_running=False)
 
 
 def delete_all_standby_kernels(
@@ -158,7 +164,7 @@ def delete_all_standby_kernels(
         tok = tokens[acc_idx] if acc_idx < len(tokens) else ""
         uname = usernames.get(acc_idx, "")
         if tok and uname:
-            delete_kernel_if_exists(uname, "tdv-standby", tok, wait_if_running=False)
+            delete_kernel_if_exists(uname, STANDBY_KERNEL_SLUG, tok, wait_if_running=False)
 
 
 def build_discovery_runner_script(run_tag: str, exchanges_filter: str = "", max_syms: str = "") -> str:
@@ -304,10 +310,10 @@ def push_discovery_node(
     exchanges_filter: str = "",
     max_syms: str = "",
 ) -> bool:
-    """Launch `tdv-discovery` rotating across accounts `0 -> 1 -> 2 -> 3` with `'queued'`-safe boot check."""
+    """Launch `tdv-v2-discovery` rotating across accounts `0 -> 1 -> 2 -> 3` with `'queued'`-safe boot check."""
     run_tag = str(state.get("run_tag", "INITIAL"))
-    slug = "tdv-discovery"
-    title = "TDV v2 Discovery"
+    slug = DISCOVERY_KERNEL_SLUG
+    title = DISCOVERY_KERNEL_TITLE
     script = build_discovery_runner_script(run_tag=run_tag, exchanges_filter=exchanges_filter, max_syms=max_syms)
 
     for acc_idx in range(TOTAL_KAGGLE_ACCOUNTS):
@@ -356,8 +362,8 @@ def push_worker_node(
     if not tok or not uname:
         return False
 
-    slug = f"tdv-node-{int(node_id)}"
-    title = f"TDV v2 Node {int(node_id)}"
+    slug = get_worker_kernel_slug(node_id)
+    title = get_worker_kernel_title(node_id)
     k_state = (
         wait_until_kernel_not_running(uname, slug, tok, max_wait_seconds=90)
         if wait_if_running
@@ -406,8 +412,8 @@ def launch_first_standby_in_relay_chain(
 
     now_dt = datetime.now(timezone.utc)
     next_weekly_iso = compute_next_monday_utc(now_dt).isoformat()
-    slug = "tdv-standby"
-    title = "TDV v2 Standby"
+    slug = STANDBY_KERNEL_SLUG
+    title = STANDBY_KERNEL_TITLE
 
     for acc_idx in range(TOTAL_KAGGLE_ACCOUNTS):
         tok = tokens[acc_idx] if acc_idx < len(tokens) else ""
@@ -515,8 +521,8 @@ def reconcile_fleet(
         acc = int(sb.get("account_idx", 0) or 0)
         tok = tokens[acc] if acc < len(tokens) else ""
         uname = usernames.get(acc, "")
-        if tok and uname and get_kernel_state(uname, "tdv-standby", tok) in ("running", "queued"):
-            print(f"[FleetManager] Standby active on Account {acc} ({uname}/tdv-standby).", flush=True)
+        if tok and uname and get_kernel_state(uname, STANDBY_KERNEL_SLUG, tok) in ("running", "queued"):
+            print(f"[FleetManager] Standby active on Account {acc} ({uname}/{STANDBY_KERNEL_SLUG}).", flush=True)
             return True
         # Check pending relay target too
         p_acc = sb.get("pending_account_idx")
@@ -524,8 +530,8 @@ def reconcile_fleet(
             pi = int(p_acc)
             ptok = tokens[pi] if pi < len(tokens) else ""
             puname = usernames.get(pi, "")
-            if ptok and puname and get_kernel_state(puname, "tdv-standby", ptok) in ("running", "queued"):
-                print(f"[FleetManager] Standby relay active on pending Account {pi} ({puname}/tdv-standby).", flush=True)
+            if ptok and puname and get_kernel_state(puname, STANDBY_KERNEL_SLUG, ptok) in ("running", "queued"):
+                print(f"[FleetManager] Standby relay active on pending Account {pi} ({puname}/{STANDBY_KERNEL_SLUG}).", flush=True)
                 return True
         return launch_first_standby_in_relay_chain(bucket, state, tokens, usernames)
 
@@ -543,8 +549,8 @@ def reconcile_fleet(
         acc = int(disc.get("account_idx", 0) or 0)
         tok = tokens[acc] if acc < len(tokens) else ""
         uname = usernames.get(acc, "")
-        if not force_push and tok and uname and get_kernel_state(uname, "tdv-discovery", tok) in ("running", "queued"):
-            print(f"[FleetManager] Phase 0 Discovery currently running on {uname}/tdv-discovery.", flush=True)
+        if not force_push and tok and uname and get_kernel_state(uname, DISCOVERY_KERNEL_SLUG, tok) in ("running", "queued"):
+            print(f"[FleetManager] Phase 0 Discovery currently running on {uname}/{DISCOVERY_KERNEL_SLUG}.", flush=True)
             return True
         return push_discovery_node(bucket, state, tokens, usernames)
 
@@ -579,7 +585,7 @@ def reconcile_fleet(
         acc_idx = get_account_index_for_node(i)
         tok = tokens[acc_idx] if acc_idx < len(tokens) else ""
         uname = usernames.get(acc_idx, "")
-        live_k = get_kernel_state(uname, f"tdv-node-{i}", tok)
+        live_k = get_kernel_state(uname, get_worker_kernel_slug(i), tok)
         if not force_push and live_k in ("running", "queued"):
             n_info["status"] = "RUNNING"
             continue
@@ -783,9 +789,9 @@ def print_fleet_status(
         uname = usernames.get(acc_idx, "")
         tok = tokens[acc_idx] if acc_idx < len(tokens) else ""
         if tok and uname:
-            dk = get_kernel_state(uname, "tdv-discovery", tok)
+            dk = get_kernel_state(uname, DISCOVERY_KERNEL_SLUG, tok)
             if dk != "not_found":
-                print(f"  Acc {acc_idx} ({uname}/tdv-discovery): Kaggle={dk}")
+                print(f"  Acc {acc_idx} ({uname}/{DISCOVERY_KERNEL_SLUG}): Kaggle={dk}")
 
     for acc_idx in range(TOTAL_KAGGLE_ACCOUNTS):
         uname = usernames.get(acc_idx, "<unconfigured>")
@@ -796,8 +802,9 @@ def print_fleet_status(
             n_info = state.get("nodes", {}).get(str(node_id), {})
             b_status = n_info.get("status", "IDLE")
             retries = n_info.get("retries", 0)
-            live_k = get_kernel_state(uname, f"tdv-node-{node_id}", tok) if tok and uname != "<unconfigured>" else "n/a"
-            print(f"  Node {node_id:02d} (tdv-node-{node_id:<2d}) | Bucket: {b_status:<10s} | Kaggle: {live_k:<10s} | Retries: {retries}")
+            w_slug = get_worker_kernel_slug(node_id)
+            live_k = get_kernel_state(uname, w_slug, tok) if tok and uname != "<unconfigured>" else "n/a"
+            print(f"  Node {node_id:02d} ({w_slug:<14s}) | Bucket: {b_status:<10s} | Kaggle: {live_k:<10s} | Retries: {retries}")
 
     sb = state.get("standby", {})
     print(
@@ -808,8 +815,8 @@ def print_fleet_status(
         uname = usernames.get(acc_idx, "")
         tok = tokens[acc_idx] if acc_idx < len(tokens) else ""
         if tok and uname:
-            sb_live = get_kernel_state(uname, "tdv-standby", tok)
-            print(f"  Acc {acc_idx} ({uname}/tdv-standby): Kaggle={sb_live}")
+            sb_live = get_kernel_state(uname, STANDBY_KERNEL_SLUG, tok)
+            print(f"  Acc {acc_idx} ({uname}/{STANDBY_KERNEL_SLUG}): Kaggle={sb_live}")
     print("=" * 80)
 
 
@@ -877,3 +884,4 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+

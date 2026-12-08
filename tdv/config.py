@@ -43,6 +43,20 @@ NODES_PER_KAGGLE_ACCOUNT = 5
 TOTAL_KAGGLE_ACCOUNTS = 4
 CHUNK_SIZE = 2000
 
+# Canonical Kaggle Kernel Slugs & Titles (title MUST slugify 1:1 to slug!)
+DISCOVERY_KERNEL_SLUG = "tdv-v2-discovery"
+DISCOVERY_KERNEL_TITLE = "TDV v2 Discovery"
+STANDBY_KERNEL_SLUG = "tdv-v2-standby"
+STANDBY_KERNEL_TITLE = "TDV v2 Standby"
+
+
+def get_worker_kernel_slug(node_id: int) -> str:
+    return f"tdv-v2-node-{int(node_id)}"
+
+
+def get_worker_kernel_title(node_id: int) -> str:
+    return f"TDV v2 Node {int(node_id)}"
+
 DEFAULT_ACCOUNT_USERNAMES: dict[int, str] = {
     0: "thonguyen511",
     1: "hero0511acc",
@@ -281,3 +295,4 @@ def get_staging_root() -> Path:
     if custom:
         return Path(custom)
     return Path("/tmp/tdv_v2_staging") if os.name != "nt" else (get_repo_root() / "staging")
+
