@@ -415,7 +415,8 @@ def launch_first_standby_in_relay_chain(
     slug = STANDBY_KERNEL_SLUG
     title = STANDBY_KERNEL_TITLE
 
-    for acc_idx in range(TOTAL_KAGGLE_ACCOUNTS):
+    account_order = [(1 + i) % TOTAL_KAGGLE_ACCOUNTS for i in range(TOTAL_KAGGLE_ACCOUNTS)]
+    for acc_idx in account_order:
         tok = tokens[acc_idx] if acc_idx < len(tokens) else ""
         uname = usernames.get(acc_idx, "")
         if not tok or not uname:

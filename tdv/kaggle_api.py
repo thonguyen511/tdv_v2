@@ -13,7 +13,9 @@ import re
 import subprocess
 import tempfile
 import time
+from contextlib import contextmanager
 from pathlib import Path
+from typing import Iterator
 
 import requests
 
@@ -29,6 +31,43 @@ from tdv.config import (
 )
 
 KAGGLE_API_BASE = "https://www.kaggle.com/api/v1"
+
+_SHADOWED_KAGGLE_ENV_KEYS = (
+    "KAGGLE_API_V1_TOKEN",
+    "KAGGLE_USER_SECRETS_TOKEN",
+    "KAGGLE_USERNAME",
+    "KAGGLE_KEY",
+)
+
+
+@contextmanager
+def _scoped_kaggle_token(api_token: str) -> Iterator[None]:
+    """
+    Temporarily isolate `KAGGLE_API_TOKEN` from Kaggle container built-in env vars
+    (notably `KAGGLE_API_V1_TOKEN`, which `kagglesdk.kaggle_env.get_access_token_from_env`
+    reads BEFORE `KAGGLE_API_TOKEN` inside Kaggle notebooks and expires after several hours).
+    """
+    keys = ("KAGGLE_API_TOKEN", *_SHADOWED_KAGGLE_ENV_KEYS)
+    saved = {k: os.environ.get(k) for k in keys}
+    try:
+        for k in _SHADOWED_KAGGLE_ENV_KEYS:
+            os.environ.pop(k, None)
+        os.environ["KAGGLE_API_TOKEN"] = api_token
+        yield
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+
+def _clean_kaggle_cli_env(api_token: str) -> dict[str, str]:
+    env = os.environ.copy()
+    for k in _SHADOWED_KAGGLE_ENV_KEYS:
+        env.pop(k, None)
+    env["KAGGLE_API_TOKEN"] = api_token
+    return env
 
 
 def load_kaggle_tokens() -> list[str]:
@@ -93,31 +132,25 @@ def get_kernel_state(username: str, slug: str, api_token: str) -> str:
     if not username or not api_token:
         return "unknown"
 
-    prev_tok = os.environ.get("KAGGLE_API_TOKEN")
-    os.environ["KAGGLE_API_TOKEN"] = api_token
-    try:
-        from kaggle.api.kaggle_api_extended import KaggleApi
+    with _scoped_kaggle_token(api_token):
+        try:
+            from kaggle.api.kaggle_api_extended import KaggleApi
 
-        api = KaggleApi()
-        api.authenticate()
-        resp = api.kernels_status(f"{username}/{slug}")
-        raw_status = str(getattr(resp, "status", "") or "").strip().lower()
-        if "." in raw_status:
-            raw_status = raw_status.split(".")[-1]
-        if raw_status:
-            return raw_status
-    except ValueError as ve:
-        msg = str(ve).lower()
-        if "cannot access kernel" in msg or "403" in msg or "404" in msg or "not found" in msg:
-            return "not_found"
-    except Exception as exc:
-        if "404" in str(exc) or "not found" in str(exc).lower():
-            return "not_found"
-    finally:
-        if prev_tok is None:
-            os.environ.pop("KAGGLE_API_TOKEN", None)
-        else:
-            os.environ["KAGGLE_API_TOKEN"] = prev_tok
+            api = KaggleApi()
+            api.authenticate()
+            resp = api.kernels_status(f"{username}/{slug}")
+            raw_status = str(getattr(resp, "status", "") or "").strip().lower()
+            if "." in raw_status:
+                raw_status = raw_status.split(".")[-1]
+            if raw_status:
+                return raw_status
+        except ValueError as ve:
+            msg = str(ve).lower()
+            if "cannot access kernel" in msg or "403" in msg or "404" in msg or "not found" in msg:
+                return "not_found"
+        except (Exception, SystemExit) as exc:
+            if "404" in str(exc) or "not found" in str(exc).lower():
+                return "not_found"
 
     headers = {"Authorization": f"Bearer {api_token}", "Accept": "application/json"}
     for method in ("POST", "GET"):
@@ -292,8 +325,7 @@ def delete_kernel_if_exists(
         if "404" in str(exc) or "not found" in str(exc).lower():
             return True
 
-    env = os.environ.copy()
-    env["KAGGLE_API_TOKEN"] = api_token
+    env = _clean_kaggle_cli_env(api_token)
     try:
         res = subprocess.run(
             ["kaggle", "kernels", "delete", "-y", f"{username}/{slug}"],
@@ -345,28 +377,21 @@ def push_kaggle_kernel(
         (tmp_path / "kernel-metadata.json").write_text(json.dumps(metadata, indent=2), encoding="utf-8")
 
         for attempt in range(1, max_attempts + 1):
-            prev_tok = os.environ.get("KAGGLE_API_TOKEN")
-            os.environ["KAGGLE_API_TOKEN"] = api_token
-            try:
-                from kaggle.api.kaggle_api_extended import KaggleApi
+            with _scoped_kaggle_token(api_token):
+                try:
+                    from kaggle.api.kaggle_api_extended import KaggleApi
 
-                api = KaggleApi()
-                api.authenticate()
-                resp = api.kernels_push(str(tmp_path))
-                if not getattr(resp, "error", None):
-                    url = getattr(resp, "url", f"https://www.kaggle.com/code/{username}/{slug}")
-                    print(f"[KaggleAPI] Pushed {username}/{slug} -> {url}", flush=True)
-                    return True
-            except Exception:
-                pass
-            finally:
-                if prev_tok is None:
-                    os.environ.pop("KAGGLE_API_TOKEN", None)
-                else:
-                    os.environ["KAGGLE_API_TOKEN"] = prev_tok
+                    api = KaggleApi()
+                    api.authenticate()
+                    resp = api.kernels_push(str(tmp_path))
+                    if not getattr(resp, "error", None):
+                        url = getattr(resp, "url", f"https://www.kaggle.com/code/{username}/{slug}")
+                        print(f"[KaggleAPI] Pushed {username}/{slug} -> {url}", flush=True)
+                        return True
+                except (Exception, SystemExit):
+                    pass
 
-            env = os.environ.copy()
-            env["KAGGLE_API_TOKEN"] = api_token
+            env = _clean_kaggle_cli_env(api_token)
             res = subprocess.run(
                 ["kaggle", "kernels", "push", "-p", str(tmp_path)],
                 env=env,
@@ -411,6 +436,9 @@ import shutil
 import subprocess
 import sys
 import traceback
+
+for _k in ("KAGGLE_API_V1_TOKEN", "KAGGLE_USER_SECRETS_TOKEN", "KAGGLE_USERNAME", "KAGGLE_KEY"):
+    os.environ.pop(_k, None)
 
 os.environ["HF_HOME"] = "/tmp/hf_cache"
 os.environ["GH_PAT"] = {json.dumps(gh_pat)}
